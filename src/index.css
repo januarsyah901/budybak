@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #f4f6fb;
+    background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+    background-size: 24px 24px;
+    color: #0f172a;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.comic-card {
+  background: #ffffff;
+  border: 2px solid #0f172a;
+  box-shadow: 0 4px 0 #0f172a;
+}
+
+.comic-card-sm {
+  background: #ffffff;
+  border: 2px solid #0f172a;
+  box-shadow: 0 2px 0 #0f172a;
+}
+
+.comic-btn {
+  border: 2px solid #0f172a;
+  box-shadow: 0 3px 0 #0f172a;
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 140ms ease;
+}
+
+.comic-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 0 #0f172a;
+}
+
+.comic-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #0f172a;
+}
+
+@keyframes letterPop {
+  0% {
+    transform: scale(0.75) translateY(-4px);
+    opacity: 0.2;
+  }
+  70% {
+    transform: scale(1.12) translateY(0);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-letter-pop {
+  animation: letterPop 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes confettiFall {
+  0% {
+    transform: translateY(-12vh) rotate(0deg);
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(105vh) rotate(540deg);
+    opacity: 0;
+  }
+}
+
+.confetti-piece {
+  position: fixed;
+  top: 0;
+  pointer-events: none;
+  z-index: 40;
+  animation: confettiFall var(--fall-duration, 3.6s) linear var(--fall-delay, 0s) infinite;
+}
+
+@keyframes scoreBounce {
+  0% {
+    transform: translateY(6px) scale(0.85);
+    opacity: 0;
+  }
+  50% {
+    transform: translateY(-2px) scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-score-bounce {
+  animation: scoreBounce 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confetti-piece,
+  .animate-letter-pop,
+  .animate-score-bounce {
+    animation: none !important;
+  }
+  .comic-btn {
+    transition: none !important;
+  }
+}

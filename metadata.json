@@ -1,0 +1,6 @@
+{
+  "name": "GARTIC AI: Tebak Gambar Nyeleneh",
+  "description": "Game pesta tebak gambar absurd khas Indonesia bergaya Gartic.io di mana AI menjadi pelukis otomatis dan Game Master.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
