@@ -1,4 +1,4 @@
-import { Trophy, Check } from 'lucide-react';
+import { Trophy, Check, Crown } from 'lucide-react';
 import type { Player } from '../game/types';
 import { getSortedLeaderboard } from '../game/rules';
 
@@ -6,12 +6,16 @@ interface LeaderboardPanelProps {
   players: Player[];
   activePlayerId: string;
   onSelectPlayer: (playerId: string) => void;
+  isOnline?: boolean;
+  myPlayerId?: string;
 }
 
 export function LeaderboardPanel({
   players,
   activePlayerId,
   onSelectPlayer,
+  isOnline = false,
+  myPlayerId,
 }: LeaderboardPanelProps) {
   const sorted = getSortedLeaderboard(players);
   const guessedCount = players.filter((p) => p.guessedCurrentRound).length;
@@ -35,7 +39,9 @@ export function LeaderboardPanel({
 
       <ul className="mt-3 space-y-2 overflow-y-auto flex-1 pr-0.5" data-testid="leaderboard-list">
         {sorted.map((player, rankIdx) => {
-          const isSelected = player.id === activePlayerId;
+          const isMe = isOnline && myPlayerId === player.id;
+          const isSelected = isOnline ? isMe : player.id === activePlayerId;
+          const isOffline = isOnline && player.online === false;
           const rankColor =
             rankIdx === 0
               ? 'text-[#B45309]'
@@ -49,14 +55,17 @@ export function LeaderboardPanel({
             <li key={player.id}>
               <button
                 type="button"
-                onClick={() => onSelectPlayer(player.id)}
-                className={`w-full text-left px-3 py-2.5 rounded-xl border-2 transition-all flex items-center justify-between gap-2.5 cursor-pointer ${
+                disabled={isOnline}
+                onClick={() => !isOnline && onSelectPlayer(player.id)}
+                className={`w-full text-left px-3 py-2.5 rounded-xl border-2 transition-all flex items-center justify-between gap-2.5 ${
+                  isOnline ? 'cursor-default' : 'cursor-pointer'
+                } ${
                   player.guessedCurrentRound
                     ? 'bg-[#ECFDF5] border-[#10B981]'
                     : isSelected
                       ? 'bg-[#EFF6FF] border-[#2563EB]'
                       : 'bg-[#F8FAFC] border-transparent hover:border-slate-300'
-                }`}
+                } ${isOffline ? 'opacity-55' : ''}`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className={`font-mono text-xs font-bold w-4 tabular-nums shrink-0 ${rankColor}`}>
@@ -73,6 +82,14 @@ export function LeaderboardPanel({
                       <span className="font-bold text-sm text-[#0F172A] truncate">
                         {player.name}
                       </span>
+                      {player.isHost && (
+                        <Crown className="w-3.5 h-3.5 text-[#D97706] shrink-0" aria-label="Host" />
+                      )}
+                      {isMe && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#2563EB] text-white shrink-0">
+                          Kamu
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5 mt-0.5">
                       <span className="font-mono text-xs font-bold text-slate-700 tabular-nums">
@@ -81,6 +98,11 @@ export function LeaderboardPanel({
                       {player.guessedCurrentRound && player.lastRoundPoints > 0 && (
                         <span className="font-mono text-[11px] font-bold text-[#059669] animate-score-bounce tabular-nums">
                           +{player.lastRoundPoints}
+                        </span>
+                      )}
+                      {isOffline && (
+                        <span className="text-[10px] font-semibold text-slate-500">
+                          · Terputus
                         </span>
                       )}
                     </div>
@@ -97,7 +119,7 @@ export function LeaderboardPanel({
                   </span>
                 ) : (
                   <span className="text-[11px] font-semibold text-slate-400 whitespace-nowrap shrink-0">
-                    {isSelected ? 'Aktif' : ''}
+                    {!isOnline && isSelected ? 'Aktif' : ''}
                   </span>
                 )}
               </button>
@@ -106,9 +128,11 @@ export function LeaderboardPanel({
         })}
       </ul>
 
-      <p className="mt-3 pt-2.5 border-t border-slate-200 text-[11px] text-slate-500">
-        Klik pemain untuk memilih penebak aktif di chat.
-      </p>
+      {!isOnline && (
+        <p className="mt-3 pt-2.5 border-t border-slate-200 text-[11px] text-slate-500">
+          Klik pemain untuk memilih penebak aktif di chat.
+        </p>
+      )}
     </aside>
   );
 }

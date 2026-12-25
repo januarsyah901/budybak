@@ -6,20 +6,29 @@ interface RoundRevealModalProps {
   summary: RoundSummary;
   isFinalRound: boolean;
   onContinue: () => void;
+  isOnline?: boolean;
+  isHost?: boolean;
+  serverCountdown?: number;
 }
 
 export function RoundRevealModal({
   summary,
   isFinalRound,
   onContinue,
+  isOnline = false,
+  isHost = true,
+  serverCountdown,
 }: RoundRevealModalProps) {
   const [countdown, setCountdown] = useState(5);
 
   useEffect(() => {
-    setCountdown(5);
-  }, [summary.roundNumber]);
+    if (!isOnline) {
+      setCountdown(5);
+    }
+  }, [summary.roundNumber, isOnline]);
 
   useEffect(() => {
+    if (isOnline) return;
     if (countdown <= 0) {
       onContinue();
       return;
@@ -28,7 +37,9 @@ export function RoundRevealModal({
       setCountdown((prev) => prev - 1);
     }, 1000);
     return () => window.clearTimeout(timer);
-  }, [countdown, onContinue]);
+  }, [countdown, onContinue, isOnline]);
+
+  const displayedCountdown = isOnline ? (serverCountdown ?? 0) : countdown;
 
   return (
     <div
@@ -44,7 +55,7 @@ export function RoundRevealModal({
             Hasil Ronde {summary.roundNumber} dari {summary.totalRounds}
           </span>
           <span className="font-mono text-xs font-bold text-[#2563EB] tabular-nums">
-            Otomatis lanjut dalam {countdown}d
+            Otomatis lanjut dalam {displayedCountdown}d
           </span>
         </div>
 
@@ -125,14 +136,20 @@ export function RoundRevealModal({
 
         {/* Continue CTA */}
         <div className="mt-5 flex justify-end">
-          <button
-            type="button"
-            onClick={onContinue}
-            className="comic-btn h-11 px-6 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm sm:text-base flex items-center gap-2 cursor-pointer whitespace-nowrap"
-          >
-            <span>{isFinalRound ? 'Lihat Podium Juara' : 'Lanjut Ronde'}</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
+          {!isOnline || isHost ? (
+            <button
+              type="button"
+              onClick={onContinue}
+              className="comic-btn h-11 px-6 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-sm sm:text-base flex items-center gap-2 cursor-pointer whitespace-nowrap"
+            >
+              <span>{isFinalRound ? 'Lihat Podium Juara' : 'Lanjut Ronde'}</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          ) : (
+            <span className="text-xs font-semibold text-slate-500">
+              Menunggu Host atau lanjut otomatis dalam {displayedCountdown}d...
+            </span>
+          )}
         </div>
       </div>
     </div>

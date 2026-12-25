@@ -1,12 +1,16 @@
-import { Volume2, VolumeX, Pause, Home } from 'lucide-react';
+import { Volume2, VolumeX, Pause, Home, LogOut, Wifi, WifiOff } from 'lucide-react';
 
 interface BrandEmblemProps {
   compact?: boolean;
   muted: boolean;
   onToggleMute: () => void;
   showGameActions?: boolean;
+  canControlGame?: boolean;
   onPause?: () => void;
   onReturnLobby?: () => void;
+  roomCode?: string | null;
+  connectionStatus?: 'connected' | 'reconnecting' | 'offline';
+  onLeaveRoom?: () => void;
 }
 
 export function BrandEmblem({
@@ -14,8 +18,12 @@ export function BrandEmblem({
   muted,
   onToggleMute,
   showGameActions = false,
+  canControlGame = true,
   onPause,
   onReturnLobby,
+  roomCode = null,
+  connectionStatus,
+  onLeaveRoom,
 }: BrandEmblemProps) {
   return (
     <header className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 pt-3 pb-2 flex items-center justify-between gap-4">
@@ -81,7 +89,20 @@ export function BrandEmblem({
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
-        {showGameActions && onPause && (
+        {roomCode && (
+          <div className="hidden sm:flex items-center gap-2 h-10 px-3 rounded-xl bg-white border-2 border-[#0F172A] text-xs font-bold">
+            <span className="text-slate-500">Room</span>
+            <span className="font-mono text-sm font-extrabold text-[#2563EB] tracking-wider">
+              {roomCode}
+            </span>
+            {connectionStatus === 'connected' ? (
+              <Wifi className="w-3.5 h-3.5 text-[#059669]" aria-label="Terhubung" />
+            ) : (
+              <WifiOff className="w-3.5 h-3.5 text-[#DC2626] animate-pulse" aria-label="Menghubungkan ulang" />
+            )}
+          </div>
+        )}
+        {showGameActions && canControlGame && onPause && (
           <button
             type="button"
             onClick={(e) => {
@@ -95,7 +116,7 @@ export function BrandEmblem({
             <span className="hidden sm:inline">Jeda</span>
           </button>
         )}
-        {showGameActions && onReturnLobby && (
+        {showGameActions && canControlGame && onReturnLobby && (
           <button
             type="button"
             onClick={(e) => {
@@ -107,6 +128,21 @@ export function BrandEmblem({
           >
             <Home className="w-4 h-4" />
             <span className="hidden sm:inline">Lobi</span>
+          </button>
+        )}
+        {roomCode && onLeaveRoom && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onLeaveRoom();
+            }}
+            aria-label="Keluar dari room"
+            title="Keluar dari room"
+            className="comic-btn h-10 px-3 bg-white hover:bg-red-50 text-[#DC2626] rounded-xl flex items-center gap-1.5 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span className="hidden sm:inline">Keluar</span>
           </button>
         )}
         <button

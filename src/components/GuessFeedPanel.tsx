@@ -10,6 +10,9 @@ interface GuessFeedPanelProps {
   isCheckingGuess: boolean;
   onSelectPlayer: (playerId: string) => void;
   onSubmitGuess: (rawInput: string) => void;
+  isOnline?: boolean;
+  isSpectator?: boolean;
+  myGuessedCurrentRound?: boolean;
 }
 
 export function GuessFeedPanel({
@@ -19,6 +22,9 @@ export function GuessFeedPanel({
   isCheckingGuess,
   onSelectPlayer,
   onSubmitGuess,
+  isOnline = false,
+  isSpectator = false,
+  myGuessedCurrentRound = false,
 }: GuessFeedPanelProps) {
   const [inputValue, setInputValue] = useState('');
   const feedEndRef = useRef<HTMLDivElement | null>(null);
@@ -29,9 +35,11 @@ export function GuessFeedPanel({
   }, [messages.length]);
 
   const previewTarget = parsePlayerGuessInput(inputValue, players, activePlayerId);
+  const inputLocked = isOnline && (isSpectator || myGuessedCurrentRound);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (inputLocked) return;
     const trimmed = inputValue.trim();
     if (!trimmed) return;
     onSubmitGuess(trimmed);
@@ -52,7 +60,7 @@ export function GuessFeedPanel({
           </h2>
         </div>
         <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
-          Format #1 tebakan
+          {isOnline ? (isCheckingGuess ? 'Mengecek...' : 'Tebak langsung') : 'Format #1 tebakan'}
         </span>
       </div>
 
@@ -134,39 +142,41 @@ export function GuessFeedPanel({
         <div ref={feedEndRef} />
       </div>
 
-      {/* Quick-Click Player Selector Buttons */}
+      {/* Quick-Click Player Selector Buttons (Local Hot-Seat only) */}
       <div className="mt-3 pt-3 border-t border-slate-200">
-        <div
-          className="flex items-center gap-1.5 overflow-x-auto pb-2"
-          role="group"
-          aria-label="Pilih pemain penebak"
-        >
-          {players.map((p) => {
-            const selected =
-              previewTarget.player?.id === p.id;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => {
-                  onSelectPlayer(p.id);
-                  inputRef.current?.focus();
-                }}
-                disabled={p.guessedCurrentRound}
-                className={`h-8 px-2.5 rounded-lg text-xs font-bold border transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                  selected && !p.guessedCurrentRound
-                    ? 'bg-[#2563EB] text-white border-[#0F172A]'
-                    : 'bg-[#F8FAFC] text-[#0F172A] border-slate-300 hover:border-[#0F172A]'
-                }`}
-              >
-                <span className="font-mono">#{p.number}</span>
-                <span>{p.name}</span>
-              </button>
-            );
-          })}
-        </div>
+        {!isOnline && (
+          <div
+            className="flex items-center gap-1.5 overflow-x-auto pb-2"
+            role="group"
+            aria-label="Pilih pemain penebak"
+          >
+            {players.map((p) => {
+              const selected =
+                previewTarget.player?.id === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectPlayer(p.id);
+                    inputRef.current?.focus();
+                  }}
+                  disabled={p.guessedCurrentRound}
+                  className={`h-8 px-2.5 rounded-lg text-xs font-bold border transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                    selected && !p.guessedCurrentRound
+                      ? 'bg-[#2563EB] text-white border-[#0F172A]'
+                      : 'bg-[#F8FAFC] text-[#0F172A] border-slate-300 hover:border-[#0F172A]'
+                  }`}
+                >
+                  <span className="font-mono">#{p.number}</span>
+                  <span>{p.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
-        {/* Fast Guess Input Bar */}
+        {/* Fast Guess Input Bar (16px font on mobile prevents iOS Safari zoom) */}
         <form onSubmit={handleSubmit} className="flex gap-2 mt-1">
           <label htmlFor="guess-chat-input" className="sr-only">
             Ketik tebakan pemain
@@ -176,20 +186,28 @@ export function GuessFeedPanel({
             id="guess-chat-input"
             type="text"
             value={inputValue}
+            disabled={inputLocked}
             onChange={(e) => setInputValue(e.target.value)}
+            maxLength={80}
             placeholder={
-              previewTarget.player
-                ? `Tebak sbg #${previewTarget.player.number} ${previewTarget.player.name}...`
-                : 'Ketik #1 tebakan...'
+              isOnline
+                ? isSpectator
+                  ? 'Mode Penonton, ikut main ronde berikutnya...'
+                  : myGuessedCurrentRound
+                    ? 'Kamu sudah benar! Tunggu pemain lain...'
+                    : 'Ketik tebakanmu di sini...'
+                : previewTarget.player
+                  ? `Tebak sbg #${previewTarget.player.number} ${previewTarget.player.name}...`
+                  : 'Ketik #1 tebakan...'
             }
             autoComplete="off"
-            className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-[#F8FAFC] border-2 border-[#0F172A] text-sm font-medium text-[#0F172A] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            className="flex-1 min-w-0 h-12 px-3.5 rounded-xl bg-[#F8FAFC] border-2 border-[#0F172A] text-base font-medium text-[#0F172A] placeholder:text-slate-400 disabled:bg-slate-100 disabled:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
           />
           <button
             type="submit"
-            disabled={!inputValue.trim()}
+            disabled={inputLocked || !inputValue.trim()}
             aria-label="Kirim tebakan"
-            className="comic-btn h-11 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-white font-bold text-sm flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            className="comic-btn h-12 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-white font-bold text-sm sm:text-base flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Send className="w-4 h-4" />
             <span>Kirim</span>

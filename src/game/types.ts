@@ -18,6 +18,9 @@ export interface Player {
   guessedCurrentRound: boolean;
   lastRoundPoints: number;
   correctCount: number;
+  online?: boolean;
+  isHost?: boolean;
+  isSpectator?: boolean;
 }
 
 export interface RoundItem {
@@ -94,4 +97,37 @@ export interface LetterSlot {
   char: string;
   isSpace: boolean;
   isRevealed: boolean;
+}
+
+export interface PublicRoundView {
+  roundIndex: number;
+  totalRounds: number;
+  imageUrl: string;
+  letterSlots: LetterSlot[];
+  wordLengths: number[];
+}
+
+export interface RoomStateSnapshot {
+  roomCode: string;
+  phase: GamePhase;
+  hostPlayerId: string;
+  players: Player[];
+  spectators: Player[];
+  config: GameConfig;
+  roundsReadyCount: number;
+  isGenerating: boolean;
+  generationProgress: number;
+  generationStepLabel: string;
+  generationError: string | null;
+  currentRound: PublicRoundView | null;
+  timeLeft: number;
+  revealCountdown: number;
+  messages: ChatMessage[];
+  roundSummary: RoundSummary | null;
+  you: {
+    playerId: string;
+    isHost: boolean;
+    isSpectator: boolean;
+    guessedCurrentRound: boolean;
+  };
 }

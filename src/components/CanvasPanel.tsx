@@ -1,15 +1,17 @@
 import { useState, useEffect } from 'react';
 import { Clock, Lightbulb, SkipForward, ImageOff } from 'lucide-react';
-import type { LetterSlot, RoundItem } from '../game/types';
+import type { LetterSlot } from '../game/types';
 
 interface CanvasPanelProps {
   roundIndex: number;
   totalRounds: number;
-  roundItem: RoundItem;
+  imageUrl: string;
+  roundKey: string;
   timeLeft: number;
   totalDuration: number;
   letterSlots: LetterSlot[];
   canRevealMoreHints: boolean;
+  canControlRound?: boolean;
   onManualRevealHint: () => void;
   onSkipRound: () => void;
 }
@@ -17,11 +19,13 @@ interface CanvasPanelProps {
 export function CanvasPanel({
   roundIndex,
   totalRounds,
-  roundItem,
+  imageUrl,
+  roundKey,
   timeLeft,
   totalDuration,
   letterSlots,
   canRevealMoreHints,
+  canControlRound = true,
   onManualRevealHint,
   onSkipRound,
 }: CanvasPanelProps) {
@@ -29,7 +33,7 @@ export function CanvasPanel({
 
   useEffect(() => {
     setImgError(false);
-  }, [roundItem.id, roundItem.imageUrl]);
+  }, [roundKey, imageUrl]);
 
   const progressPct = Math.max(0, Math.min(100, (timeLeft / totalDuration) * 100));
   const isUrgent = timeLeft <= 10;
@@ -88,27 +92,29 @@ export function CanvasPanel({
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onManualRevealHint}
-              disabled={!canRevealMoreHints}
-              className="comic-btn h-9 px-3 rounded-xl bg-[#FEF3C7] hover:bg-[#FDE68A] disabled:opacity-45 disabled:cursor-not-allowed text-[#0F172A] font-bold text-xs sm:text-sm flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-            >
-              <Lightbulb className="w-4 h-4 text-[#B45309]" />
-              <span>Buka 1 Huruf</span>
-            </button>
-            <button
-              type="button"
-              onClick={onSkipRound}
-              aria-label="Akhiri ronde ini sekarang"
-              title="Akhiri ronde & lihat jawaban"
-              className="comic-btn h-9 px-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1 whitespace-nowrap cursor-pointer"
-            >
-              <SkipForward className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Buka Jawaban</span>
-            </button>
-          </div>
+          {canControlRound && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onManualRevealHint}
+                disabled={!canRevealMoreHints}
+                className="comic-btn h-9 px-3 rounded-xl bg-[#FEF3C7] hover:bg-[#FDE68A] disabled:opacity-45 disabled:cursor-not-allowed text-[#0F172A] font-bold text-xs sm:text-sm flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Lightbulb className="w-4 h-4 text-[#B45309]" />
+                <span>Buka 1 Huruf</span>
+              </button>
+              <button
+                type="button"
+                onClick={onSkipRound}
+                aria-label="Akhiri ronde ini sekarang"
+                title="Akhiri ronde & lihat jawaban"
+                className="comic-btn h-9 px-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1 whitespace-nowrap cursor-pointer"
+              >
+                <SkipForward className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Buka Jawaban</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Animated Countdown Progress Bar */}
@@ -152,7 +158,7 @@ export function CanvasPanel({
         <div className="relative w-full aspect-[4/3] max-h-full rounded-2xl bg-[#FFFDF7] border-2 border-[#0F172A] overflow-hidden flex items-center justify-center">
           {!imgError ? (
             <img
-              src={roundItem.imageUrl}
+              src={imageUrl}
               alt="Ilustrasi kartun nyeleneh buatan AI untuk ditebak"
               referrerPolicy="no-referrer"
               onError={() => setImgError(true)}

@@ -8,6 +8,9 @@ interface PodiumScreenProps {
   totalRoundsPlayed: number;
   onPlayAgain: () => void;
   onReturnLobby: () => void;
+  isOnline?: boolean;
+  isHost?: boolean;
+  onLeaveRoom?: () => void;
 }
 
 const CONFETTI_COLORS = ['#2563EB', '#F59E0B', '#10B981', '#EF4444', '#8B5CF6', '#EC4899'];
@@ -17,6 +20,9 @@ export function PodiumScreen({
   totalRoundsPlayed,
   onPlayAgain,
   onReturnLobby,
+  isOnline = false,
+  isHost = true,
+  onLeaveRoom,
 }: PodiumScreenProps) {
   const ranked = getSortedLeaderboard(players);
   const first = ranked[0] ?? null;
@@ -181,24 +187,43 @@ export function PodiumScreen({
 
         {/* Actions */}
         <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
-          <button
-            type="button"
-            data-start="true"
-            onClick={onPlayAgain}
-            className="comic-btn w-full sm:w-auto h-12 px-7 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#0F172A] font-extrabold text-base flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-          >
-            <RotateCcw className="w-5 h-5" />
-            <span>Main Lagi</span>
-          </button>
+          {!isOnline || isHost ? (
+            <>
+              <button
+                type="button"
+                data-start="true"
+                onClick={onPlayAgain}
+                className="comic-btn w-full sm:w-auto h-12 px-7 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#0F172A] font-extrabold text-base flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-5 h-5" />
+                <span>Main Lagi</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={onReturnLobby}
-            className="comic-btn w-full sm:w-auto h-12 px-6 rounded-xl bg-white hover:bg-slate-50 text-[#0F172A] font-bold text-base flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-          >
-            <Home className="w-5 h-5" />
-            <span>Atur Lobi & Tema Baru</span>
-          </button>
+              <button
+                type="button"
+                onClick={onReturnLobby}
+                className="comic-btn w-full sm:w-auto h-12 px-6 rounded-xl bg-white hover:bg-slate-50 text-[#0F172A] font-bold text-base flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+              >
+                <Home className="w-5 h-5" />
+                <span>Atur Lobi & Tema Baru</span>
+              </button>
+            </>
+          ) : (
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <span className="text-sm font-semibold text-slate-600">
+                Menunggu Host memulai permainan berikutnya...
+              </span>
+              {onLeaveRoom && (
+                <button
+                  type="button"
+                  onClick={onLeaveRoom}
+                  className="comic-btn h-11 px-5 rounded-xl bg-white hover:bg-slate-50 text-[#0F172A] font-bold text-sm cursor-pointer"
+                >
+                  Keluar Room
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </section>
     </main>

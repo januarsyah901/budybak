@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Eye, WifiOff } from 'lucide-react';
 import type {
   ChatMessage,
   GameConfig,
   GamePhase,
   Player,
+  RoomStateSnapshot,
   RoundGuessRecord,
   RoundItem,
   RoundSummary,
@@ -21,13 +23,19 @@ import {
   getCuratedRoundsForTheme,
 } from './game/curatedRounds';
 import {
-  drawAiCartoon,
-  evaluateGuessSemantically,
-  generateRoundRoast,
-  planAiRounds,
-} from './utils/api';
+  type OnlineSession,
+  buildInviteUrl,
+  buildWebSocketUrl,
+  clearOnlineSession,
+  createOnlineRoom,
+  getRoomCodeFromUrl,
+  joinOnlineRoom,
+  loadOnlineSession,
+  saveOnlineSession,
+} from './utils/multiplayer';
 import { soundEngine } from './utils/sound';
 import { BrandEmblem } from './components/BrandEmblem';
+import { EntryScreen } from './components/EntryScreen';
 import { LobbyScreen } from './components/LobbyScreen';
 import { LeaderboardPanel } from './components/LeaderboardPanel';
 import { CanvasPanel } from './components/CanvasPanel';
@@ -54,34 +62,59 @@ function makeMessageId(): string {
 }
 
 export default function App() {
-  const [phase, setPhase] = useState<GamePhase>('title');
+  const urlRoomCode = useMemo(() => getRoomCodeFromUrl(), []);
+  const isAutostart = useMemo(
+    () => new URLSearchParams(window.location.search).get('autostart') === '1',
+    []
+  );
+
+  const [mode, setMode] = useState<'online' | 'local'>(() =>
+    isAutostart ? 'local' : 'online'
+  );
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
 
-  // Lobby & Config State
+  // =========================================================================
+  // ONLINE MULTIPLAYER STATE
+  // =========================================================================
+  const [onlineSession, setOnlineSession] = useState<OnlineSession | null>(() => {
+    const saved = loadOnlineSession();
+    if (!saved) return null;
+    if (urlRoomCode && saved.roomCode !== urlRoomCode) {
+      return null;
+    }
+    return saved;
+  });
+  const [roomState, setRoomState] = useState<RoomStateSnapshot | null>(null);
+  const [wsStatus, setWsStatus] = useState<'connected' | 'reconnecting' | 'offline'>('offline');
+  const [onlineBannerError, setOnlineBannerError] = useState<string | null>(null);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const prevRoomPhaseRef = useRef<GamePhase | null>(null);
+  const prevMsgCountRef = useRef<number>(0);
+  const prevTimeLeftRef = useRef<number>(999);
+
+  // =========================================================================
+  // LOCAL HOT-SEAT STATE (Secondary mode)
+  // =========================================================================
+  const [phase, setPhase] = useState<GamePhase>('title');
   const [players, setPlayers] = useState<Player[]>(() => createInitialPlayers());
   const [config, setConfig] = useState<GameConfig>({
     themePack: 'random',
     totalRounds: 5,
     roundDurationSec: 60,
   });
-
-  // Pre-Generated Rounds Queue
   const [preparedRounds, setPreparedRounds] = useState<RoundItem[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationProgress, setGenerationProgress] = useState(0);
   const [generationStepLabel, setGenerationStepLabel] = useState('');
   const [generationError, setGenerationError] = useState<string | null>(null);
-
-  // Active Gameplay State
   const [currentRoundIdx, setCurrentRoundIdx] = useState(0);
   const [timeLeft, setTimeLeft] = useState<number>(60);
   const [revealedIndices, setRevealedIndices] = useState<number[]>([]);
   const [activePlayerId, setActivePlayerId] = useState<string>('player-1');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [isCheckingGuess, setIsCheckingGuess] = useState(false);
   const [roundSummary, setRoundSummary] = useState<RoundSummary | null>(null);
 
-  // Mutable refs for clean timer & round-end coordination
   const roundRecordsRef = useRef<RoundGuessRecord[]>([]);
   const roundEndingRef = useRef<boolean>(false);
   const playersRef = useRef<Player[]>(players);
@@ -100,18 +133,175 @@ export default function App() {
 
   const currentRound = preparedRounds[currentRoundIdx] ?? null;
 
-  // Sync game state machine to document.body.dataset.state
+  // Sync active game state machine to document.body.dataset.state
   useEffect(() => {
-    document.body.dataset.state = phase;
-  }, [phase]);
+    document.body.dataset.state =
+      mode === 'online' ? (roomState?.phase ?? 'entry') : phase;
+  }, [mode, roomState?.phase, phase]);
 
-  // Toggle sound mute
   const handleToggleMute = useCallback(() => {
-    const nextMuted = soundEngine.toggleMute();
-    setMuted(nextMuted);
+    setMuted(soundEngine.toggleMute());
   }, []);
 
-  // Lobby player handlers
+  // =========================================================================
+  // ONLINE WEBSOCKET CONNECTION & RECONNECT
+  // =========================================================================
+  useEffect(() => {
+    if (mode !== 'online' || !onlineSession) {
+      wsRef.current?.close();
+      wsRef.current = null;
+      setWsStatus('offline');
+      return;
+    }
+
+    let cancelled = false;
+    let reconnectTimer: number | null = null;
+    let attempt = 0;
+
+    const connect = () => {
+      if (cancelled) return;
+      setWsStatus('reconnecting');
+      const ws = new WebSocket(
+        buildWebSocketUrl(onlineSession.roomCode, onlineSession.playerToken)
+      );
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (cancelled) {
+          ws.close();
+          return;
+        }
+        attempt = 0;
+        setWsStatus('connected');
+        setOnlineBannerError(null);
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(String(event.data));
+          if (payload.type === 'room_state' && payload.state) {
+            const nextState = payload.state as RoomStateSnapshot;
+            setRoomState(nextState);
+
+            // Sound cues on phase & message transitions
+            const prevPhase = prevRoomPhaseRef.current;
+            if (prevPhase !== nextState.phase) {
+              if (nextState.phase === 'round_reveal') {
+                soundEngine.playRoundEndBuzzer();
+              } else if (nextState.phase === 'gameover') {
+                soundEngine.playVictoryFanfare();
+              } else if (nextState.phase === 'playing') {
+                soundEngine.playHintPop();
+              }
+              prevRoomPhaseRef.current = nextState.phase;
+            }
+
+            if (nextState.messages.length > prevMsgCountRef.current) {
+              const newMsgs = nextState.messages.slice(prevMsgCountRef.current);
+              for (const m of newMsgs) {
+                if (m.type === 'correct') soundEngine.playCorrectDing();
+                else if (m.type === 'close') soundEngine.playCloseBlip();
+              }
+            }
+            prevMsgCountRef.current = nextState.messages.length;
+
+            if (
+              nextState.phase === 'playing' &&
+              nextState.timeLeft !== prevTimeLeftRef.current &&
+              nextState.timeLeft > 0 &&
+              nextState.timeLeft <= 10
+            ) {
+              soundEngine.playTick(nextState.timeLeft <= 5);
+            }
+            prevTimeLeftRef.current = nextState.timeLeft;
+          } else if (payload.type === 'error' && typeof payload.message === 'string') {
+            setOnlineBannerError(payload.message);
+            window.setTimeout(() => setOnlineBannerError(null), 5000);
+          }
+        } catch {
+          // Ignore malformed frame
+        }
+      };
+
+      ws.onclose = (ev) => {
+        if (cancelled) return;
+        if (ev.code === 4004 || ev.code === 4001) {
+          clearOnlineSession();
+          setOnlineSession(null);
+          setRoomState(null);
+          setOnlineBannerError(
+            ev.code === 4004
+              ? 'Room sudah tidak aktif atau kedaluwarsa.'
+              : 'Sesi room tidak valid, silakan masuk ulang.'
+          );
+          return;
+        }
+        setWsStatus('reconnecting');
+        const delayMs = Math.min(8000, 800 * Math.pow(1.6, attempt));
+        attempt += 1;
+        reconnectTimer = window.setTimeout(connect, delayMs);
+      };
+    };
+
+    connect();
+
+    return () => {
+      cancelled = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      wsRef.current?.close();
+      wsRef.current = null;
+    };
+  }, [mode, onlineSession]);
+
+  const sendWsAction = useCallback((payload: Record<string, unknown>) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  }, []);
+
+  const handleCreateRoom = useCallback(async (name: string, avatar: string) => {
+    const created = await createOnlineRoom(name, avatar);
+    const session: OnlineSession = {
+      roomCode: created.roomCode,
+      playerId: created.playerId,
+      playerToken: created.playerToken,
+      playerName: name,
+      avatar,
+    };
+    saveOnlineSession(session);
+    setOnlineSession(session);
+    window.history.replaceState(null, '', `/?room=${encodeURIComponent(created.roomCode)}`);
+  }, []);
+
+  const handleJoinRoom = useCallback(async (code: string, name: string, avatar: string) => {
+    const joined = await joinOnlineRoom(code, name, avatar);
+    const session: OnlineSession = {
+      roomCode: joined.roomCode,
+      playerId: joined.playerId,
+      playerToken: joined.playerToken,
+      playerName: name,
+      avatar,
+    };
+    saveOnlineSession(session);
+    setOnlineSession(session);
+    window.history.replaceState(null, '', `/?room=${encodeURIComponent(joined.roomCode)}`);
+  }, []);
+
+  const handleLeaveRoom = useCallback(() => {
+    clearOnlineSession();
+    wsRef.current?.close();
+    wsRef.current = null;
+    setOnlineSession(null);
+    setRoomState(null);
+    prevRoomPhaseRef.current = null;
+    prevMsgCountRef.current = 0;
+    window.history.replaceState(null, '', '/');
+  }, []);
+
+  // =========================================================================
+  // LOCAL HOT-SEAT HANDLERS
+  // =========================================================================
   const handleAddPlayer = useCallback((rawName: string): string | null => {
     const trimmed = rawName.trim();
     if (!trimmed) return 'Nama pemain tidak boleh kosong.';
@@ -162,7 +352,6 @@ export default function App() {
 
   const handleChangeConfig = useCallback((next: Partial<GameConfig>) => {
     setConfig((prev) => ({ ...prev, ...next }));
-    // Clear previously prepared rounds when theme or count changes so user knows to re-prepare
     if (next.themePack !== undefined || next.totalRounds !== undefined) {
       setPreparedRounds([]);
       setGenerationProgress(0);
@@ -171,7 +360,6 @@ export default function App() {
     }
   }, []);
 
-  // Start a specific round cleanly
   const beginRound = useCallback(
     (roundIndex: number, roundsList: RoundItem[], durationSec: number) => {
       roundEndingRef.current = false;
@@ -201,7 +389,6 @@ export default function App() {
     []
   );
 
-  // Instant studio starter deck loader
   const handleLoadStudioPack = useCallback(() => {
     const curated = getCuratedRoundsForTheme(
       configRef.current.themePack,
@@ -217,81 +404,6 @@ export default function App() {
     soundEngine.playHintPop();
   }, []);
 
-  // Live Gemini AI Pre-Generate Rounds with real step-by-step progress bar
-  const handlePreGenerateAi = useCallback(async () => {
-    const total = configRef.current.totalRounds;
-    const theme = configRef.current.themePack;
-
-    setIsGenerating(true);
-    setGenerationError(null);
-    setPreparedRounds([]);
-    setGenerationProgress(8);
-    setGenerationStepLabel('AI sedang merancang daftar frasa paling nyeleneh...');
-
-    try {
-      // Blend up to 2 theme-matched studio raster illustrations + fresh live Gemini-drawn cartoon SVGs
-      const studioCount = total >= 5 ? 2 : 1;
-      const studioRounds = getCuratedRoundsForTheme(theme, studioCount);
-      const aiNeeded = Math.max(1, total - studioRounds.length);
-
-      const planned = await planAiRounds(
-        theme,
-        aiNeeded,
-        studioRounds.map((r) => r.phrase)
-      );
-
-      if (planned.length === 0) {
-        throw new Error('AI tidak mengembalikan daftar frasa. Silakan coba lagi.');
-      }
-
-      const assembled: RoundItem[] = [...studioRounds];
-      setGenerationProgress(25);
-      setGenerationStepLabel(
-        `AI sedang melukis ${planned.length} kartun nyeleneh secara paralel...`
-      );
-
-      let completedAi = 0;
-      const drawnAiItems = await Promise.all(
-        planned.map(async (item, i) => {
-          const drawn = await drawAiCartoon(item.phrase, item.visualScene);
-          completedAi += 1;
-          const pct = 25 + Math.round((completedAi / planned.length) * 75);
-          setGenerationProgress(pct);
-          setGenerationStepLabel(
-            `Kartun AI selesai ${studioRounds.length + completedAi} dari ${total}...`
-          );
-          return {
-            id: `ai-round-${Date.now()}-${i}`,
-            phrase: item.phrase,
-            synonyms: item.synonyms,
-            themePack: theme,
-            imageUrl: drawn.imageUrl,
-            imageSource: drawn.imageSource,
-            visualScene: item.visualScene,
-          } satisfies RoundItem;
-        })
-      );
-
-      assembled.push(...drawnAiItems);
-
-      // Shuffle order slightly so studio and AI drawings mix naturally
-      const mixed = [...assembled].sort(() => Math.random() - 0.5);
-      setPreparedRounds(mixed);
-      setGenerationProgress(100);
-      setGenerationStepLabel(`Semua ${mixed.length} ronde AI siap tanpa loading!`);
-      soundEngine.playCorrectDing();
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Gagal menghubungi server Gemini AI.';
-      setGenerationError(msg);
-      setGenerationProgress(0);
-      setGenerationStepLabel('');
-    } finally {
-      setIsGenerating(false);
-    }
-  }, []);
-
-  // Start Game from Lobby
   const handleStartGame = useCallback(() => {
     if (preparedRoundsRef.current.length === 0 || playersRef.current.length === 0) return;
     if (document.activeElement instanceof HTMLElement) {
@@ -309,10 +421,8 @@ export default function App() {
     beginRound(0, preparedRoundsRef.current, configRef.current.roundDurationSec);
   }, [beginRound]);
 
-  // Support ?autostart=1 for immediate gameplay boot & automated browser testing
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') {
+    if (isAutostart) {
       const curated = getCuratedRoundsForTheme('random', 3);
       preparedRoundsRef.current = curated;
       setPreparedRounds(curated);
@@ -321,9 +431,8 @@ export default function App() {
       setGenerationStepLabel('Paket Studio Instan siap!');
       beginRound(0, curated, 60);
     }
-  }, [beginRound]);
+  }, [isAutostart, beginRound]);
 
-  // End the current round, trigger buzzer, compute summary & request witty Gemini roast
   const finishCurrentRound = useCallback(() => {
     if (roundEndingRef.current) return;
     roundEndingRef.current = true;
@@ -336,7 +445,6 @@ export default function App() {
     const records = roundRecordsRef.current;
     const correctRecords = records.filter((r) => r.verdict === 'EXACT');
     const wrongRecords = records.filter((r) => r.verdict === 'WRONG');
-
     const fastestRec = correctRecords[0] ?? null;
     const fastestPlayerObj = fastestRec
       ? playersRef.current.find((p) => p.id === fastestRec.playerId)
@@ -355,7 +463,7 @@ export default function App() {
           }
         : null;
 
-    const initialSummary: RoundSummary = {
+    setRoundSummary({
       roundNumber: currentRoundIdxRef.current + 1,
       totalRounds: preparedRoundsRef.current.length,
       phrase: roundItem.phrase,
@@ -380,43 +488,16 @@ export default function App() {
         };
       }),
       funniestWrongGuess: funniestWrong,
-      roastComment: '',
-      roastLoading: true,
-    };
-
-    setRoundSummary(initialSummary);
+      roastComment: funniestWrong
+        ? `Tebakan "${funniestWrong.guessText}" dari ${funniestWrong.playerName} benar-benar bikin ngakak!`
+        : fastestPlayerObj
+          ? `Mantap ${fastestPlayerObj.name}, refleksnya cepat banget!`
+          : 'Wah semua kompak bengong di ronde ini!',
+      roastLoading: false,
+    });
     setPhase('round_reveal');
-
-    // Fetch live 1-sentence Indonesian AI roast asynchronously
-    generateRoundRoast({
-      answer: roundItem.phrase,
-      wrongGuesses: wrongRecords.map((w) => ({
-        playerName: w.playerName,
-        guessText: w.guessText,
-      })),
-      fastestPlayerName: fastestPlayerObj?.name ?? null,
-    })
-      .then((roast) => {
-        setRoundSummary((prev) =>
-          prev && prev.roundNumber === initialSummary.roundNumber
-            ? { ...prev, roastComment: roast, roastLoading: false }
-            : prev
-        );
-      })
-      .catch((err) => {
-        setRoundSummary((prev) =>
-          prev && prev.roundNumber === initialSummary.roundNumber
-            ? {
-                ...prev,
-                roastLoading: false,
-                roastError: err instanceof Error ? err.message : 'Gagal memuat roasting.',
-              }
-            : prev
-        );
-      });
   }, []);
 
-  // Advance from Round Reveal to next round or Podium finale
   const handleContinueAfterReveal = useCallback(() => {
     const nextIdx = currentRoundIdxRef.current + 1;
     if (nextIdx >= preparedRoundsRef.current.length) {
@@ -428,7 +509,6 @@ export default function App() {
     }
   }, [beginRound]);
 
-  // Progressive reveal helper
   const revealLetters = useCallback((count: number, reason: 'auto' | 'manual') => {
     const roundItem = preparedRoundsRef.current[currentRoundIdxRef.current];
     if (!roundItem) return;
@@ -459,9 +539,8 @@ export default function App() {
     ]);
   }, []);
 
-  // Countdown timer & 15-second progressive hint scheduler during 'playing'
   useEffect(() => {
-    if (phase !== 'playing') return;
+    if (mode !== 'local' || phase !== 'playing') return;
 
     const interval = window.setInterval(() => {
       setTimeLeft((prev) => {
@@ -473,12 +552,10 @@ export default function App() {
           return 0;
         }
 
-        // Subtle ticking during final 10 seconds
         if (next <= 10) {
           soundEngine.playTick(next <= 5);
         }
 
-        // Progressive auto-hint every 15 seconds (1-2 random letters)
         if (elapsed > 0 && elapsed % 15 === 0) {
           const phrase = preparedRoundsRef.current[currentRoundIdxRef.current]?.phrase ?? '';
           const letterCount = phrase.replace(/[^a-zA-Z0-9]/g, '').length;
@@ -491,37 +568,10 @@ export default function App() {
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [phase, finishCurrentRound, revealLetters]);
+  }, [mode, phase, finishCurrentRound, revealLetters]);
 
-  // Keyboard shortcuts: Escape pauses during play; Enter starts from Lobby if ready
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (phase === 'playing') {
-          setPhase('paused');
-        } else if (phase === 'paused') {
-          setPhase('playing');
-        }
-      } else if (
-        e.key === 'Enter' &&
-        phase === 'title' &&
-        preparedRoundsRef.current.length > 0 &&
-        !isGenerating &&
-        !(document.activeElement instanceof HTMLInputElement) &&
-        !(document.activeElement instanceof HTMLTextAreaElement)
-      ) {
-        e.preventDefault();
-        handleStartGame();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [phase, isGenerating, handleStartGame]);
-
-  // Apply evaluated guess outcome (EXACT, CLOSE, WRONG)
   const applyGuessVerdict = useCallback(
     (player: Player, guessText: string, verdict: 'EXACT' | 'CLOSE' | 'WRONG') => {
-      // Guard against stale async reply after round already ended or player already guessed
       if (roundEndingRef.current) return;
       const latestPlayer = playersRef.current.find((p) => p.id === player.id);
       if (!latestPlayer || latestPlayer.guessedCurrentRound) return;
@@ -544,7 +594,6 @@ export default function App() {
 
         soundEngine.playCorrectDing();
 
-        // Hide the actual secret word in the chat feed!
         setMessages((prev) => [
           ...prev,
           {
@@ -574,12 +623,10 @@ export default function App() {
         playersRef.current = updatedPlayers;
         setPlayers(updatedPlayers);
 
-        // Auto-select next player who hasn't guessed yet for smooth hot-seat play
         const nextRemaining = updatedPlayers.find((p) => !p.guessedCurrentRound);
         if (nextRemaining) {
           setActivePlayerId(nextRemaining.id);
         } else {
-          // Every player has guessed correctly -> end round automatically!
           window.setTimeout(() => finishCurrentRound(), 650);
         }
         return;
@@ -595,7 +642,6 @@ export default function App() {
           pointsAwarded: 0,
           timestamp: Date.now(),
         });
-
         soundEngine.playCloseBlip();
         setMessages((prev) => [
           ...prev,
@@ -613,7 +659,6 @@ export default function App() {
         return;
       }
 
-      // WRONG / absurd guess: show openly in feed so everyone can laugh!
       roundRecordsRef.current.push({
         playerId: latestPlayer.id,
         playerName: latestPlayer.name,
@@ -623,7 +668,6 @@ export default function App() {
         pointsAwarded: 0,
         timestamp: Date.now(),
       });
-
       setMessages((prev) => [
         ...prev,
         {
@@ -641,71 +685,24 @@ export default function App() {
     [finishCurrentRound]
   );
 
-  // Submit guess handler: fast fuzzy check first, then Gemini semantic check when UNSURE
   const handleSubmitGuess = useCallback(
-    async (rawInput: string) => {
+    (rawInput: string) => {
       if (phase !== 'playing' || !currentRound || roundEndingRef.current) return;
-
       const parsed = parsePlayerGuessInput(rawInput, playersRef.current, activePlayerId);
       if (!parsed.player || !parsed.guessText) return;
-
-      if (parsed.usedPrefix) {
-        setActivePlayerId(parsed.player.id);
-      }
-
-      if (parsed.player.guessedCurrentRound) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: makeMessageId(),
-            timestamp: Date.now(),
-            type: 'system',
-            text: `${parsed.player?.name} sudah berhasil menebak ronde ini!`,
-          },
-        ]);
-        return;
-      }
+      if (parsed.usedPrefix) setActivePlayerId(parsed.player.id);
+      if (parsed.player.guessedCurrentRound) return;
 
       const localVerdict = evaluateGuessLocally(
         parsed.guessText,
         currentRound.phrase,
         currentRound.synonyms
       );
-
-      if (localVerdict === 'EXACT' || localVerdict === 'CLOSE' || localVerdict === 'WRONG') {
-        applyGuessVerdict(parsed.player, parsed.guessText, localVerdict);
-        return;
-      }
-
-      // UNSURE: run fast non-blocking Gemini semantic check guarded by round ID
-      const targetRoundId = currentRound.id;
-      const targetPlayer = parsed.player;
-      const targetGuess = parsed.guessText;
-      setIsCheckingGuess(true);
-      evaluateGuessSemantically(
-        targetGuess,
-        currentRound.phrase,
-        currentRound.synonyms
-      )
-        .then((semanticVerdict) => {
-          if (
-            preparedRoundsRef.current[currentRoundIdxRef.current]?.id !== targetRoundId
-          ) {
-            return;
-          }
-          applyGuessVerdict(targetPlayer, targetGuess, semanticVerdict);
-        })
-        .catch(() => {
-          if (
-            preparedRoundsRef.current[currentRoundIdxRef.current]?.id !== targetRoundId
-          ) {
-            return;
-          }
-          applyGuessVerdict(targetPlayer, targetGuess, 'WRONG');
-        })
-        .finally(() => {
-          setIsCheckingGuess(false);
-        });
+      applyGuessVerdict(
+        parsed.player,
+        parsed.guessText,
+        localVerdict === 'UNSURE' ? 'WRONG' : localVerdict
+      );
     },
     [phase, currentRound, activePlayerId, applyGuessVerdict]
   );
@@ -746,6 +743,194 @@ export default function App() {
     beginRound(0, reshuffled, configRef.current.roundDurationSec);
   }, [beginRound]);
 
+  // =========================================================================
+  // ONLINE VIEW RENDER
+  // =========================================================================
+  if (mode === 'online') {
+    if (!onlineSession || !roomState) {
+      return (
+        <div className="min-h-screen flex flex-col">
+          <BrandEmblem muted={muted} onToggleMute={handleToggleMute} />
+          {onlineBannerError && (
+            <div className="max-w-2xl mx-auto px-4 w-full mb-2">
+              <div className="rounded-xl bg-red-50 border-2 border-[#DC2626] px-4 py-2.5 text-sm font-semibold text-[#B91C1C] flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{onlineBannerError}</span>
+              </div>
+            </div>
+          )}
+          <EntryScreen
+            initialRoomCode={urlRoomCode}
+            onCreateRoom={handleCreateRoom}
+            onJoinRoom={handleJoinRoom}
+            onSwitchToLocal={() => setMode('local')}
+          />
+        </div>
+      );
+    }
+
+    const onlinePhase = roomState.phase;
+    const isHost = roomState.you.isHost;
+    const onlineCanRevealMore = Boolean(
+      roomState.currentRound &&
+        roomState.currentRound.letterSlots.filter((s) => !s.isSpace && !s.isRevealed).length > 1
+    );
+
+    return (
+      <div className="min-h-screen flex flex-col">
+        <BrandEmblem
+          compact={onlinePhase !== 'title'}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          showGameActions={onlinePhase === 'playing' || onlinePhase === 'paused'}
+          canControlGame={isHost}
+          onPause={() =>
+            sendWsAction({ type: onlinePhase === 'paused' ? 'resume_game' : 'pause_game' })
+          }
+          onReturnLobby={() => sendWsAction({ type: 'return_lobby' })}
+          roomCode={roomState.roomCode}
+          connectionStatus={wsStatus}
+          onLeaveRoom={handleLeaveRoom}
+        />
+
+        {wsStatus !== 'connected' && (
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 w-full mb-2">
+            <div className="rounded-xl bg-[#FEF3C7] border border-[#F59E0B] px-3.5 py-2 text-xs font-bold text-[#92400E] flex items-center gap-2">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>Koneksi terputus, sedang menyambung ulang ke room {roomState.roomCode}...</span>
+            </div>
+          </div>
+        )}
+
+        {onlineBannerError && (
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 w-full mb-2">
+            <div className="rounded-xl bg-red-50 border border-[#DC2626] px-3.5 py-2 text-xs font-bold text-[#B91C1C] flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{onlineBannerError}</span>
+            </div>
+          </div>
+        )}
+
+        {roomState.you.isSpectator && onlinePhase !== 'title' && (
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 w-full mb-2">
+            <div className="rounded-xl bg-[#EFF6FF] border border-[#2563EB] px-3.5 py-2 text-xs sm:text-sm font-bold text-[#1D4ED8] flex items-center gap-2">
+              <Eye className="w-4 h-4 shrink-0" />
+              <span>
+                Mode Penonton: Game sedang berjalan, kamu otomatis ikut bermain di ronde berikutnya!
+              </span>
+            </div>
+          </div>
+        )}
+
+        {onlinePhase === 'title' && (
+          <LobbyScreen
+            players={roomState.players}
+            config={roomState.config}
+            roundsReadyCount={roomState.roundsReadyCount}
+            isGenerating={roomState.isGenerating}
+            generationProgress={roomState.generationProgress}
+            generationStepLabel={roomState.generationStepLabel}
+            generationError={roomState.generationError}
+            onAddPlayer={() => null}
+            onRemovePlayer={() => {}}
+            onCycleAvatar={() => sendWsAction({ type: 'cycle_avatar' })}
+            onChangeConfig={(next) => sendWsAction({ type: 'update_config', ...next })}
+            onPreGenerateAi={() => sendWsAction({ type: 'prepare_ai' })}
+            onLoadStudioPack={() => sendWsAction({ type: 'prepare_studio' })}
+            onStartGame={() => sendWsAction({ type: 'start_game' })}
+            isOnline
+            isHost={isHost}
+            myPlayerId={roomState.you.playerId}
+            roomCode={roomState.roomCode}
+            inviteUrl={buildInviteUrl(roomState.roomCode)}
+          />
+        )}
+
+        {(onlinePhase === 'playing' || onlinePhase === 'paused' || onlinePhase === 'round_reveal') &&
+          roomState.currentRound && (
+            <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 pb-5 pt-1 flex flex-col min-h-0">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-0 lg:h-[calc(100vh-84px)]">
+                <div className="lg:col-span-3 order-3 lg:order-1 min-h-0">
+                  <LeaderboardPanel
+                    players={roomState.players}
+                    activePlayerId={roomState.you.playerId}
+                    onSelectPlayer={() => {}}
+                    isOnline
+                    myPlayerId={roomState.you.playerId}
+                  />
+                </div>
+
+                <div className="lg:col-span-6 order-1 lg:order-2 min-h-0">
+                  <CanvasPanel
+                    roundIndex={roomState.currentRound.roundIndex}
+                    totalRounds={roomState.currentRound.totalRounds}
+                    imageUrl={roomState.currentRound.imageUrl}
+                    roundKey={`${roomState.roomCode}-${roomState.currentRound.roundIndex}`}
+                    timeLeft={roomState.timeLeft}
+                    totalDuration={roomState.config.roundDurationSec}
+                    letterSlots={roomState.currentRound.letterSlots}
+                    canRevealMoreHints={onlineCanRevealMore}
+                    canControlRound={isHost}
+                    onManualRevealHint={() => sendWsAction({ type: 'reveal_hint' })}
+                    onSkipRound={() => sendWsAction({ type: 'skip_round' })}
+                  />
+                </div>
+
+                <div className="lg:col-span-3 order-2 lg:order-3 min-h-0">
+                  <GuessFeedPanel
+                    players={roomState.players}
+                    activePlayerId={roomState.you.playerId}
+                    messages={roomState.messages}
+                    isCheckingGuess={false}
+                    onSelectPlayer={() => {}}
+                    onSubmitGuess={(text) => sendWsAction({ type: 'submit_guess', text })}
+                    isOnline
+                    isSpectator={roomState.you.isSpectator}
+                    myGuessedCurrentRound={roomState.you.guessedCurrentRound}
+                  />
+                </div>
+              </div>
+            </main>
+          )}
+
+        {onlinePhase === 'round_reveal' && roomState.roundSummary && (
+          <RoundRevealModal
+            summary={roomState.roundSummary}
+            isFinalRound={
+              roomState.roundSummary.roundNumber >= roomState.roundSummary.totalRounds
+            }
+            onContinue={() => sendWsAction({ type: 'continue_reveal' })}
+            isOnline
+            isHost={isHost}
+            serverCountdown={roomState.revealCountdown}
+          />
+        )}
+
+        {onlinePhase === 'paused' && isHost && (
+          <PauseModal
+            onResume={() => sendWsAction({ type: 'resume_game' })}
+            onReturnLobby={() => sendWsAction({ type: 'return_lobby' })}
+          />
+        )}
+
+        {onlinePhase === 'gameover' && (
+          <PodiumScreen
+            players={roomState.players}
+            totalRoundsPlayed={roomState.roundsReadyCount}
+            onPlayAgain={() => sendWsAction({ type: 'play_again' })}
+            onReturnLobby={() => sendWsAction({ type: 'return_lobby' })}
+            isOnline
+            isHost={isHost}
+            onLeaveRoom={handleLeaveRoom}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // LOCAL HOT-SEAT VIEW RENDER
+  // =========================================================================
   return (
     <div className="min-h-screen flex flex-col">
       <BrandEmblem
@@ -761,7 +946,7 @@ export default function App() {
         <LobbyScreen
           players={players}
           config={config}
-          preparedRounds={preparedRounds}
+          roundsReadyCount={preparedRounds.length}
           isGenerating={isGenerating}
           generationProgress={generationProgress}
           generationStepLabel={generationStepLabel}
@@ -770,18 +955,17 @@ export default function App() {
           onRemovePlayer={handleRemovePlayer}
           onCycleAvatar={handleCycleAvatar}
           onChangeConfig={handleChangeConfig}
-          onPreGenerateAi={handlePreGenerateAi}
+          onPreGenerateAi={handleLoadStudioPack}
           onLoadStudioPack={handleLoadStudioPack}
           onStartGame={handleStartGame}
+          onSwitchToOnline={() => setMode('online')}
         />
       )}
 
       {(phase === 'playing' || phase === 'paused' || phase === 'round_reveal') &&
         currentRound && (
           <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 pb-5 pt-1 flex flex-col min-h-0">
-            {/* Classic 3-Column Gartic Layout (Mobile: Canvas -> Chat -> Leaderboard) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-0 lg:h-[calc(100vh-84px)]">
-              {/* LEFT PANEL: Leaderboard */}
               <div className="lg:col-span-3 order-3 lg:order-1 min-h-0">
                 <LeaderboardPanel
                   players={players}
@@ -790,12 +974,12 @@ export default function App() {
                 />
               </div>
 
-              {/* CENTER PANEL: AI Canvas & Progressive Hints */}
               <div className="lg:col-span-6 order-1 lg:order-2 min-h-0">
                 <CanvasPanel
                   roundIndex={currentRoundIdx}
                   totalRounds={preparedRounds.length}
-                  roundItem={currentRound}
+                  imageUrl={currentRound.imageUrl}
+                  roundKey={currentRound.id}
                   timeLeft={timeLeft}
                   totalDuration={config.roundDurationSec}
                   letterSlots={letterSlots}
@@ -805,13 +989,12 @@ export default function App() {
                 />
               </div>
 
-              {/* RIGHT PANEL: Live Guess & Chat Feed */}
               <div className="lg:col-span-3 order-2 lg:order-3 min-h-0">
                 <GuessFeedPanel
                   players={players}
                   activePlayerId={activePlayerId}
                   messages={messages}
-                  isCheckingGuess={isCheckingGuess}
+                  isCheckingGuess={false}
                   onSelectPlayer={setActivePlayerId}
                   onSubmitGuess={handleSubmitGuess}
                 />
