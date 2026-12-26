@@ -12,9 +12,12 @@ import {
   Check,
   Crown,
   Link2,
+  ArrowLeft,
+  Heart,
 } from 'lucide-react';
 import type { GameConfig, Player, ThemePackId } from '../game/types';
 import { THEME_PACKS } from '../game/curatedRounds';
+import { HUB_BASE_URL, HUB_VOTE_URL } from '../game/hub';
 
 interface LobbyScreenProps {
   players: Player[];
@@ -533,6 +536,23 @@ export function LobbyScreen({
           </div>
         </section>
       </div>
+
+      <footer className="mt-6 flex flex-wrap items-center justify-center gap-3">
+        <a
+          href={HUB_BASE_URL}
+          className="comic-btn h-10 px-4 rounded-xl bg-white hover:bg-slate-50 text-[#0F172A] font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 whitespace-nowrap"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Kembali ke Buddybud</span>
+        </a>
+        <a
+          href={HUB_VOTE_URL}
+          className="comic-btn h-10 px-4 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0F172A] font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 whitespace-nowrap"
+        >
+          <Heart className="w-4 h-4 fill-current" />
+          <span>Vote Game Ini</span>
+        </a>
+      </footer>
     </main>
   );
 }

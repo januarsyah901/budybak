@@ -33,6 +33,7 @@ import {
   loadOnlineSession,
   saveOnlineSession,
 } from './utils/multiplayer';
+import { reportPlay } from './game/hub';
 import { soundEngine } from './utils/sound';
 import { BrandEmblem } from './components/BrandEmblem';
 import { EntryScreen } from './components/EntryScreen';
@@ -192,6 +193,12 @@ export default function App() {
                 soundEngine.playVictoryFanfare();
               } else if (nextState.phase === 'playing') {
                 soundEngine.playHintPop();
+                if (
+                  (prevPhase === 'title' || prevPhase === 'gameover') &&
+                  !nextState.you.isSpectator
+                ) {
+                  reportPlay();
+                }
               }
               prevRoomPhaseRef.current = nextState.phase;
             }
@@ -418,6 +425,7 @@ export default function App() {
     }));
     playersRef.current = resetPlayers;
     setPlayers(resetPlayers);
+    reportPlay();
     beginRound(0, preparedRoundsRef.current, configRef.current.roundDurationSec);
   }, [beginRound]);
 
@@ -740,6 +748,7 @@ export default function App() {
     const reshuffled = [...preparedRoundsRef.current].sort(() => Math.random() - 0.5);
     preparedRoundsRef.current = reshuffled;
     setPreparedRounds(reshuffled);
+    reportPlay();
     beginRound(0, reshuffled, configRef.current.roundDurationSec);
   }, [beginRound]);
 
@@ -921,6 +930,7 @@ export default function App() {
             onReturnLobby={() => sendWsAction({ type: 'return_lobby' })}
             isOnline
             isHost={isHost}
+            myPlayerId={roomState.you.playerId}
             onLeaveRoom={handleLeaveRoom}
           />
         )}

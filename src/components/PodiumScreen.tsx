@@ -1,7 +1,14 @@
-import { useMemo } from 'react';
-import { Crown, RotateCcw, Home, Trophy } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Crown, RotateCcw, Home, Trophy, ArrowLeft, Heart, Send, Check } from 'lucide-react';
 import type { Player } from '../game/types';
 import { getSortedLeaderboard } from '../game/rules';
+import {
+  HUB_BASE_URL,
+  HUB_VOTE_URL,
+  getSavedHubPlayerName,
+  normalizeHubScore,
+  submitHubScore,
+} from '../game/hub';
 
 interface PodiumScreenProps {
   players: Player[];
@@ -10,6 +17,7 @@ interface PodiumScreenProps {
   onReturnLobby: () => void;
   isOnline?: boolean;
   isHost?: boolean;
+  myPlayerId?: string;
   onLeaveRoom?: () => void;
 }
 
@@ -22,6 +30,7 @@ export function PodiumScreen({
   onReturnLobby,
   isOnline = false,
   isHost = true,
+  myPlayerId,
   onLeaveRoom,
 }: PodiumScreenProps) {
   const ranked = getSortedLeaderboard(players);
@@ -29,6 +38,29 @@ export function PodiumScreen({
   const second = ranked[1] ?? null;
   const third = ranked[2] ?? null;
   const others = ranked.slice(3);
+
+  const scoreCandidate = useMemo(() => {
+    if (isOnline) {
+      const me = players.find((p) => p.id === myPlayerId) ?? null;
+      if (!me || normalizeHubScore(me.score) === null) return null;
+      return { name: me.name, score: Math.round(me.score) };
+    }
+    if (!first || normalizeHubScore(first.score) === null) return null;
+    return { name: first.name, score: Math.round(first.score) };
+  }, [isOnline, players, myPlayerId, first]);
+
+  const [hubName, setHubName] = useState<string>(
+    () => getSavedHubPlayerName() || scoreCandidate?.name || ''
+  );
+  const [submitState, setSubmitState] = useState<'idle' | 'sending' | 'sent' | 'failed'>('idle');
+
+  const handleSubmitScore = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!scoreCandidate || submitState === 'sending' || submitState === 'sent') return;
+    setSubmitState('sending');
+    const ok = await submitHubScore(hubName, scoreCandidate.score);
+    setSubmitState(ok ? 'sent' : 'failed');
+  };
 
   const confettiPieces = useMemo(() => {
     return Array.from({ length: 34 }, (_, idx) => ({
@@ -185,8 +217,64 @@ export function PodiumScreen({
           </div>
         )}
 
+        {/* Optional Hub Leaderboard Submission (only when there is a meaningful positive score) */}
+        {scoreCandidate && (
+          <section className="mt-8 max-w-xl mx-auto rounded-2xl bg-[#F8FAFC] border-2 border-[#0F172A] p-4 sm:p-5">
+            <h2 className="text-base font-extrabold text-[#0F172A]">
+              Catat Skor ke Leaderboard Buddybud (Opsional)
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Kirim {isOnline ? 'skor akhirmu' : 'skor juara'} ({scoreCandidate.score} poin) ke papan peringkat global di buddybud.hallojanu.me.
+            </p>
+            <form onSubmit={handleSubmitScore} className="mt-3 flex flex-col sm:flex-row gap-2.5">
+              <label htmlFor="hub-score-name" className="sr-only">
+                Nama di Leaderboard Buddybud
+              </label>
+              <input
+                id="hub-score-name"
+                type="text"
+                maxLength={24}
+                value={hubName}
+                onChange={(e) => {
+                  setHubName(e.target.value);
+                  if (submitState === 'failed') setSubmitState('idle');
+                }}
+                placeholder="Nama kamu..."
+                disabled={submitState === 'sent'}
+                className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-white border-2 border-[#0F172A] text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#2563EB] disabled:opacity-60"
+              />
+              <button
+                type="submit"
+                disabled={!hubName.trim() || submitState === 'sending' || submitState === 'sent'}
+                className={`comic-btn h-11 px-5 rounded-xl font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                  submitState === 'sent'
+                    ? 'bg-[#10B981] text-[#0F172A]'
+                    : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
+                }`}
+              >
+                {submitState === 'sent' ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    <span>Terkirim!</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-4 h-4" />
+                    <span>{submitState === 'sending' ? 'Mengirim...' : 'Kirim Skor'}</span>
+                  </>
+                )}
+              </button>
+            </form>
+            {submitState === 'failed' && (
+              <p className="mt-2 text-xs font-semibold text-slate-600" role="status">
+                Hub sedang belum terjangkau. Skor permainanmu tetap aman di layar ini.
+              </p>
+            )}
+          </section>
+        )}
+
         {/* Actions */}
-        <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
+        <div className="mt-8 flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3">
           {!isOnline || isHost ? (
             <>
               <button
@@ -224,6 +312,24 @@ export function PodiumScreen({
               )}
             </div>
           )}
+        </div>
+
+        {/* Buddybud Hub Navigation */}
+        <div className="mt-5 pt-5 border-t border-slate-200 flex flex-wrap items-center justify-center gap-3">
+          <a
+            href={HUB_VOTE_URL}
+            className="comic-btn h-11 px-5 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0F172A] font-extrabold text-sm inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <Heart className="w-4 h-4 fill-current" />
+            <span>Vote Game Ini</span>
+          </a>
+          <a
+            href={HUB_BASE_URL}
+            className="comic-btn h-11 px-5 rounded-xl bg-white hover:bg-slate-50 text-[#0F172A] font-bold text-sm inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Kembali ke Buddybud</span>
+          </a>
         </div>
       </section>
     </main>

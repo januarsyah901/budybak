@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Users, PlusCircle, LogIn, AlertCircle, MonitorSmartphone } from 'lucide-react';
+import { Users, PlusCircle, LogIn, AlertCircle, MonitorSmartphone, ArrowLeft, Heart } from 'lucide-react';
 import { PLAYER_AVATARS } from '../game/curatedRounds';
+import { HUB_BASE_URL, HUB_VOTE_URL } from '../game/hub';
 import { fetchRoomSummary } from '../utils/multiplayer';
 
 interface EntryScreenProps {
@@ -261,8 +262,8 @@ export function EntryScreen({
         </section>
       </div>
 
-      {/* Optional Local Hot-Seat Mode */}
-      <div className="mt-8 text-center">
+      {/* Optional Local Hot-Seat Mode & Buddybud Hub Links */}
+      <div className="mt-8 flex flex-col items-center gap-4">
         <button
           type="button"
           onClick={onSwitchToLocal}
@@ -271,6 +272,26 @@ export function EntryScreen({
           <MonitorSmartphone className="w-4 h-4" />
           <span>Atau main Mode Lokal (1 Perangkat / Latihan Hot-Seat)</span>
         </button>
+
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <a
+            href={HUB_BASE_URL}
+            className="comic-btn h-11 px-4 rounded-xl bg-white hover:bg-slate-50 text-[#0F172A] font-bold text-sm inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Kembali ke Buddybud</span>
+          </a>
+          <a
+            href={HUB_VOTE_URL}
+            className="comic-btn h-11 px-4 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0F172A] font-extrabold text-sm inline-flex items-center gap-2 whitespace-nowrap"
+          >
+            <Heart className="w-4 h-4 fill-current" />
+            <span>Vote Game Ini</span>
+          </a>
+        </div>
+        <p className="text-xs font-medium text-slate-500">
+          Karya Januarsyah · Buddybud Prompt Battle
+        </p>
       </div>
     </main>
   );

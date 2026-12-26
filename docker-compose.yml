@@ -1,5 +1,8 @@
+name: budybak
+
 services:
   budybak-app:
+    image: ghcr.io/januarsyah901/budybak:latest
     build:
       context: .
       dockerfile: Dockerfile
